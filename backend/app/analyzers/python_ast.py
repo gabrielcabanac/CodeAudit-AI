@@ -72,15 +72,59 @@ class _ASTVisitor(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef):
         self.visit_FunctionDef(node)  # Mismo tratamiento de scope
 
+    def _register_target(self, target: ast.AST):
+        if isinstance(target, ast.Name):
+            self.scope_stack[-1]["vars"].add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                self._register_target(elt)
+
     def visit_Assign(self, node: ast.Assign):
         for target in node.targets:
-            if isinstance(target, ast.Name):
-                self.scope_stack[-1]["vars"].add(target.id)
-            elif isinstance(target, ast.Tuple) or isinstance(target, ast.List):
-                for elt in target.elts:
-                    if isinstance(elt, ast.Name):
-                        self.scope_stack[-1]["vars"].add(elt.id)
+            self._register_target(target)
         self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign):
+        self._register_target(node.target)
+        self.generic_visit(node)
+
+    def visit_For(self, node: ast.For):
+        self._register_target(node.target)
+        self.generic_visit(node)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor):
+        self._register_target(node.target)
+        self.generic_visit(node)
+
+    def visit_With(self, node: ast.With):
+        for item in node.items:
+            if item.optional_vars:
+                self._register_target(item.optional_vars)
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler):
+        if node.name:
+            self.scope_stack[-1]["vars"].add(node.name)
+        self.generic_visit(node)
+
+    def _visit_comp(self, node):
+        self.scope_stack.append({"vars": set(), "imports": set()})
+        for gen in node.generators:
+            self._register_target(gen.target)
+        self.generic_visit(node)
+        self.scope_stack.pop()
+
+    def visit_ListComp(self, node: ast.ListComp):
+        self._visit_comp(node)
+
+    def visit_SetComp(self, node: ast.SetComp):
+        self._visit_comp(node)
+
+    def visit_DictComp(self, node: ast.DictComp):
+        self._visit_comp(node)
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp):
+        self._visit_comp(node)
 
     def visit_Import(self, node: ast.Import):
         for alias in node.names:
